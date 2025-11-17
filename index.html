@@ -1,1 +1,807 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Equation Balance Game</title>
+  <style>
+    :root{
+      /* theme */
+      --bar-col:#91356d;     --pivot-col:#7b2b5a;
+      --x-pos-col:#2e7d32;   --x-neg-col:#c62828;
+      --square-pos-col:#1565c0; --square-neg-col:#d32f2f;
+      --square-custom-col:#616161; --square-zero-col:#64748b;
 
+      /* layout / geometry */
+      --beam-thickness:12px;
+      --pan-height:130px;
+      --pan-offset:70px;
+      --pivot-h:clamp(190px, 18vw, 260px);
+      --safe-margin:16px;
+      --wrap-min:600px; --wrap-max:1400px;
+
+      /* layers */
+      --z-top:99999;
+      --z-modal:9500;
+      --z-confetti:9400;
+      --z-bar:9300;
+      --z-hud:9200;
+      --z-ui:9100;
+
+      --radius:12px;
+    }
+
+    *{box-sizing:border-box}
+    html,body{height:100%}
+
+    /* mathy background: deep gradient + faint grid */
+    body{
+      margin:0; color:#0f172a;
+      font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,Helvetica,Arial,sans-serif;
+      display:flex; flex-direction:column; align-items:center; min-height:100vh;
+      background:linear-gradient(180deg,#0e1530 0%, #0b1530 45%, #09122a 100%);
+    }
+    body::after{
+      content:""; position:fixed; inset:0; pointer-events:none; z-index:0;
+      background:
+        repeating-linear-gradient(0deg, transparent 0 23px, rgba(255,255,255,.06) 23px 24px),
+        repeating-linear-gradient(90deg, transparent 0 23px, rgba(255,255,255,.05) 23px 24px);
+      opacity:.45;
+    }
+
+    h1{margin:22px 0 6px; color:#f8fafc; font-weight:800; letter-spacing:.2px;
+       font-size:clamp(1.6rem,2.6vw,2.2rem)}
+    #question{color:#e5e7eb; font-size:1.2rem; font-weight:700; min-height:1.4em; margin-bottom:10px}
+
+    /* HUD: top-right, horizontal row */
+    .hud{
+      position:fixed; top:12px; right:12px; z-index:var(--z-hud);
+      display:flex; flex-direction:row; flex-wrap:wrap; gap:10px;
+      align-items:center; justify-content:flex-end; max-width:70vw;
+    }
+    .chip{
+      color:#0f172a; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:999px;
+      padding:8px 14px; font-weight:800; box-shadow:0 2px 8px rgba(0,0,0,.15);
+      display:flex; gap:8px; align-items:center;
+    }
+    .chip strong{font-weight:900}
+
+    /* BALANCE AREA (no clipping; high z-index) */
+    .balance-wrapper{
+      position:relative; z-index:var(--z-ui);
+      width:clamp(var(--wrap-min), 98vw, var(--wrap-max));
+      height:clamp(420px, 56vw, 640px);
+      margin:8px 0 18px;
+      border-radius:16px;
+      outline:1px solid rgba(255,255,255,.08);
+      background:linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.03));
+    }
+
+    /* PIVOT (centered) */
+    #pivot{
+      position:absolute; bottom:0; left:50%; transform:translateX(-50%) rotate(180deg);
+      width:0; height:0; border-left:46px solid transparent; border-right:46px solid transparent;
+      border-top:var(--pivot-h) solid var(--pivot-col);
+      filter:drop-shadow(0 12px 22px rgba(0,0,0,.35));
+      z-index:calc(var(--z-bar) - 10);
+    }
+
+    /* BEAM — centered, above UI */
+    #bar{
+      position:absolute; left:0; right:0; bottom:var(--pivot-h);
+      width:100%; height:var(--beam-thickness); margin:0 auto;
+      background:linear-gradient(180deg, #a83d7b, #7d2a5b);
+      border-radius:6px;
+      transform-origin:50% 50%;
+      transition:transform .35s cubic-bezier(.22,.8,.3,1), box-shadow .25s ease;
+      box-shadow:0 6px 18px rgba(0,0,0,.35);
+      z-index:var(--z-bar);
+    }
+    #bar.balanced{ box-shadow:0 0 0 2px rgba(95,196,112,.35), 0 8px 20px rgba(0,0,0,.4) }
+    #bar::after{ /* visual center pin */
+      content:""; position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
+      width:10px; height:10px; border-radius:50%; background:#fff8; outline:2px solid #0003;
+      pointer-events:none;
+    }
+
+    /* PANS */
+    .pan{
+      position:absolute; top:calc(var(--pan-offset) * -1);
+      width:50%; height:var(--pan-height);
+      display:flex; flex-wrap:wrap; justify-content:center; gap:6px;
+      pointer-events:all;
+      background:linear-gradient(180deg, rgba(255,255,255,.88), rgba(255,255,255,.74));
+      border:1px solid rgba(0,0,0,.12); border-radius:14px;
+      box-shadow:0 12px 32px rgba(0,0,0,.35), inset 0 6px 14px rgba(255,255,255,.5);
+      overflow:auto; scrollbar-width:thin;
+      z-index:var(--z-bar);
+    }
+    .pan::-webkit-scrollbar{height:6px;width:6px}
+    .pan::-webkit-scrollbar-thumb{background:rgba(0,0,0,.2);border-radius:10px}
+    #leftPan{left:0} #rightPan{right:0}
+
+    /* TOKENS */
+    .shape{
+      width:56px;height:56px;display:flex;align-items:center;justify-content:center;
+      font-weight:800;font-size:1rem;color:#fff; border-radius:12px; cursor:grab; user-select:none;
+      box-shadow:0 8px 18px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.25);
+      transition:transform .15s ease, box-shadow .15s ease, opacity .15s ease, outline .1s ease;
+    }
+    .shape:active{cursor:grabbing; transform:translateY(1px); box-shadow:0 6px 14px rgba(0,0,0,.3)}
+    .x-pos{border-radius:50%; background:linear-gradient(145deg,#3aa64a,#267936)}
+    .x-neg{border-radius:50%; background:linear-gradient(145deg,#e05252,#b72d2d)}
+    .square-pos{background:linear-gradient(145deg,#1e75d6,#1256a1)}
+    .square-neg{background:linear-gradient(145deg,#f04d4d,#c43838)}
+    .square-custom{background:linear-gradient(145deg,#6b7280,#525a68)}
+    .square-zero{background:linear-gradient(145deg,var(--square-zero-col),#475569)}
+    .merge-target{ outline:3px dashed #ffb703; transform:scale(1.06) }
+
+    /* CONTROLS */
+    .controls{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin:6px 0 14px; z-index:var(--z-ui)}
+    button{
+      padding:10px 18px;font-weight:800;font-size:.95rem;border:none;border-radius:12px;
+      background:linear-gradient(180deg,#f1f5f9,#e2e8f0); color:#0f172a;
+      cursor:pointer;transition:transform .08s ease, box-shadow .2s ease, background .2s ease;
+      box-shadow:0 6px 14px rgba(0,0,0,.18);
+    }
+    button:hover{transform:translateY(-1px); box-shadow:0 8px 18px rgba(0,0,0,.22)}
+    button:active{transform:translateY(0)}
+    #answerInput{
+      padding:10px 12px;border-radius:12px;border:1px solid #94a3b8;font-size:1rem;width:150px;text-align:center;
+      background:#fff; color:#0f172a; box-shadow:inset 0 2px 4px rgba(0,0,0,.06)
+    }
+
+    #msg{font-size:1.05rem;font-weight:800;min-height:1.4em;text-align:center;margin-bottom:8px;color:#e5e7eb}
+    .wrong-flash{ box-shadow:0 0 0 4px rgba(255,0,0,.4) inset, 0 0 24px rgba(255,0,0,.35) }
+    .shake{ animation:shake .35s ease }
+    @keyframes shake{
+      0%{transform:translateX(0)} 25%{transform:translateX(-5px)} 50%{transform:translateX(5px)}
+      75%{transform:translateX(-4px)} 100%{transform:translateX(0)}
+    }
+
+    /* START MODAL — spaced vertically */
+    .modal{
+      position:fixed; inset:0; z-index:var(--z-modal); display:flex; align-items:center; justify-content:center;
+      background:rgba(7,10,20,.6)
+    }
+    .card{
+      width:min(720px, 94vw); background:#0f172a; color:#e5e7eb; border:1px solid #334155;
+      border-radius:16px; padding:28px; box-shadow:0 20px 60px rgba(0,0,0,.5)
+    }
+    .card h2{margin:0 0 18px; font-size:1.45rem}
+    .row{
+      display:flex; flex-direction:column; align-items:flex-start;
+      gap:10px; margin:22px 0; padding:4px 0;
+    }
+    .row label{font-weight:700}
+    .seg{display:flex; flex-wrap:wrap; gap:14px}
+    .seg input[type="radio"]{display:none}
+    .seg .opt{
+      padding:10px 14px; border-radius:999px; border:1px solid #475569; cursor:pointer; user-select:none
+    }
+    .seg input:checked + .opt{ background:#22c55e; color:#0b1222; border-color:#16a34a; font-weight:900 }
+    .start-btn{margin-top:18px; width:100%}
+    .targetBox input{width:100px; padding:8px 10px; border-radius:10px; border:1px solid #64748b; background:#fff; color:#0f172a}
+
+    /* PALETTE */
+    .palette{
+      position:relative; z-index:var(--z-ui);
+      border-top:2px dashed #cbd5e1; padding:18px 10px 28px; width:100%;
+      display:flex; flex-wrap:wrap; justify-content:center; gap:10px
+    }
+
+    /* CONFETTI — clearly visible; won’t block clicks */
+    .confetti{
+      position:fixed; inset:0; pointer-events:none; z-index:var(--z-top);
+      overflow:hidden;
+    }
+    .piece{
+      position:absolute; width:12px; height:16px; opacity:1; will-change:transform;
+      animation:fall linear forwards, spin linear forwards;
+      filter:drop-shadow(0 2px 2px rgba(0,0,0,.35));
+    }
+    @keyframes fall{
+      from{transform:translateY(-12vh) rotate(0deg)}
+      to{transform:translateY(112vh) rotate(0deg)}
+    }
+    @keyframes spin{
+      from{transform:rotate(0deg)}
+      to{transform:rotate(900deg)}
+    }
+  </style>
+</head>
+<body>
+  <h1>Solve for <em>x</em></h1>
+  <div id="question">&nbsp;</div>
+
+  <!-- HUD (top-right, horizontal) -->
+  <div class="hud" id="hud" hidden>
+    <div class="chip">👤 <strong id="hudName">Player</strong></div>
+    <div class="chip" id="hudMode">Mode: —</div>
+    <div class="chip" id="hudScore">Score: 0</div>
+    <div class="chip" id="hudTarget" style="display:none">Target: —</div>
+    <div class="chip" id="hudTimer" style="display:none">Time: —</div>
+  </div>
+
+  <!-- BALANCE GRAPHIC -->
+  <div class="balance-wrapper" id="balanceWrap" aria-label="Balance scale area">
+    <div id="bar" aria-live="polite">
+      <div id="leftPan"  class="pan" aria-label="Left pan (drop here)"></div>
+      <div id="rightPan" class="pan" aria-label="Right pan (drop here)"></div>
+    </div>
+    <div id="pivot"></div>
+  </div>
+
+  <!-- CONTROLS -->
+  <div class="controls">
+    <button id="nextBtn"  title="New random equation">Next&nbsp;Question</button>
+    <button id="calBtn"   title="Set current tilt as baseline">Calibrate</button>
+    <button id="solveBtn" title="Reveal the solution">Show&nbsp;Answer</button>
+    <input  id="answerInput" type="number" step="any" placeholder="Enter x" aria-label="Enter your answer"/>
+    <button id="checkBtn" title="Check your answer">Check</button>
+    <button id="resetBtn" title="Clear both pans">Reset&nbsp;Pans</button>
+  </div>
+  <div id="msg" role="status" aria-live="polite"></div>
+
+  <!-- TOKEN PALETTE (also a “trash” drop zone) -->
+  <div class="palette" id="palette" aria-label="Token palette and trash drop zone"></div>
+
+  <!-- START MODAL -->
+  <div class="modal" id="startModal">
+    <div class="card">
+      <h2>Welcome! Set up your session</h2>
+
+      <div class="row">
+        <label for="playerName">Name</label>
+        <input id="playerName" placeholder="e.g., Alex" style="flex:1; padding:10px 12px; border-radius:10px; border:1px solid #64748b; background:#fff; color:#0f172a"/>
+      </div>
+
+      <div class="row">
+        <label>Mode</label>
+        <div class="seg">
+          <label><input type="radio" name="mode" value="timer" checked><span class="opt">⏱ Timer</span></label>
+          <label><input type="radio" name="mode" value="target"><span class="opt">🎯 Target</span></label>
+        </div>
+      </div>
+
+      <div class="row" id="timerRow">
+        <label>Duration</label>
+        <div class="seg">
+          <label><input type="radio" name="duration" value="5" checked><span class="opt">5 min</span></label>
+          <label><input type="radio" name="duration" value="10"><span class="opt">10 min</span></label>
+          <label><input type="radio" name="duration" value="15"><span class="opt">15 min</span></label>
+          <label><input type="radio" name="duration" value="20"><span class="opt">20 min</span></label>
+        </div>
+      </div>
+
+      <div class="row targetBox" id="targetRow" style="display:none">
+        <label for="targetCount">Target score</label>
+        <input id="targetCount" type="number" min="1" max="100" value="10"/>
+      </div>
+
+      <button class="start-btn" id="startBtn">Start</button>
+    </div>
+  </div>
+
+<script>
+/******************** GAME/HUD *************************/
+const game={
+  name:'Player',
+  mode:'timer',         // 'timer' | 'target'
+  durationMin:5,
+  targetCount:10,
+  score:0,
+  started:false,
+  endAt:null,
+  timerId:null
+};
+let questionLocked=false; // locked after Show Answer
+const HUD=document.getElementById('hud');
+const HUD_NAME=document.getElementById('hudName');
+const HUD_MODE=document.getElementById('hudMode');
+const HUD_SCORE=document.getElementById('hudScore');
+const HUD_TARGET=document.getElementById('hudTarget');
+const HUD_TIMER=document.getElementById('hudTimer');
+
+function fmtTime(ms){
+  ms=Math.max(0,ms|0);
+  const s=Math.floor(ms/1000), m=Math.floor(s/60), r=s%60;
+  return `${m}:${String(r).padStart(2,'0')}`;
+}
+function renderHUD(){
+  HUD.hidden=!game.started;
+  HUD_NAME.textContent=game.name || 'Player';
+  HUD_SCORE.textContent=`Score: ${game.score}`;
+
+  if(game.mode==='timer'){
+    HUD_MODE.textContent='Mode: Timer';
+    HUD_TIMER.style.display='';
+    HUD_TARGET.style.display='none';
+    const remain=game.endAt? game.endAt - Date.now() : 0;
+    HUD_TIMER.textContent=`Time: ${fmtTime(remain)}`;
+  }else{
+    HUD_MODE.textContent='Mode: Target';
+    HUD_TARGET.style.display='';
+    HUD_TIMER.style.display='none';
+    HUD_TARGET.textContent=`Target: ${game.score}/${game.targetCount}`;
+  }
+}
+
+function startTimer(){
+  if(game.mode!=='timer') return;
+  clearInterval(game.timerId);
+  game.endAt=Date.now()+game.durationMin*60*1000;
+  game.timerId=setInterval(()=>{
+    renderHUD();
+    if(Date.now()>=game.endAt){
+      clearInterval(game.timerId);
+      MSG.textContent=`Time! Final score: ${game.score}`;
+      startConfetti(2500);
+      document.getElementById('nextBtn').disabled=true;
+      document.getElementById('checkBtn').disabled=true;
+      document.getElementById('solveBtn').disabled=true;
+      document.getElementById('calBtn').disabled=true;
+    }
+  },250);
+}
+
+/******************** STATE (BALANCE) ******************/
+const state={left:[],right:[]};
+let baselineDiff=0;
+let currentQuestion=null;
+let nextId=1;
+
+/******************** WEIGHTS & HELPERS **************/
+const X_UNIT   = 0.70;   // each +1x contributes 0.70 to diff (visible but not max)
+const NUM_UNIT = 0.12;   // each +1 number contributes 0.12 to diff
+
+function createTok(kind, extras={}){ return {id: nextId++, kind, ...extras}; }
+function isNumeric(tok){ return tok && tok.kind==='num'; }
+function isX(tok){ return tok && tok.kind==='x'; }
+
+/******************** TOKEN VISUALS *******************/
+function tokenWeight(tok){
+  if(tok.kind==='x')        return (tok.coef||0) * X_UNIT;
+  if(tok.kind==='num')      return (tok.val==null?0:tok.val*NUM_UNIT);
+  if(tok.kind==='custom')   return (tok.val==null?0:tok.val*NUM_UNIT);
+  return 0;
+}
+function updateTokenVisual(el,tok){
+  el.textContent =
+      tok.kind==='custom'&&tok.val==null ? '?' :
+      tok.kind==='x' ? (()=>{ const c=tok.coef||0;
+                               if(c===1) return 'x';
+                               if(c===-1) return '–x';
+                               return (c>0?`${c}x`:`−${-c}x`); })() :
+      tok.kind==='num' && tok.val===0 ? '0' : tok.val;
+
+  el.className='shape';
+  if(tok.kind==='x'){
+    el.classList.add((tok.coef||0) >= 0 ? 'x-pos' : 'x-neg');
+  }else if(tok.kind==='custom'&&tok.val==null){
+    el.classList.add('square-custom');
+  }else if(tok.kind==='num' && tok.val===0){
+    el.classList.add('square-zero');
+  }else{
+    el.classList.add(tok.val>=0?'square-pos':'square-neg');
+  }
+}
+function makeTokenEl(tok){
+  const el=document.createElement('div');
+  updateTokenVisual(el,tok);
+  el.draggable=true;
+
+  el.title = (tok.kind==='x')
+    ? 'Drag to a pan. Combine x with x to add coefficients. Double-click to remove.'
+    : (tok.kind==='num' || tok.kind==='custom')
+      ? 'Drag to a pan. Drop onto another number to combine. Double-click to remove.'
+      : 'Drag to a pan. Double-click to remove.';
+
+  el.addEventListener('click',()=>{           // quick setter for custom square
+    if(tok.kind!=='custom') return;
+    const v=parseFloat(prompt('Enter value (–20 to 20):',tok.val??''));
+    if(Number.isNaN(v)||v<-20||v>20) return;
+    tok.val=v; updateTokenVisual(el,tok); tilt();
+  });
+  el.addEventListener('dblclick',()=>{        // fast remove from a pan
+    const parent=el.parentElement;
+    if(parent!==LEFT_PAN&&parent!==RIGHT_PAN) return;
+    const side=parent===LEFT_PAN?'left':'right';
+    const idx=[...parent.children].indexOf(el);
+    state[side].splice(idx,1);
+    rebuildPan(side);
+    tilt(); // symmetric update on removal
+  });
+  return el;
+}
+
+/******************** BUILD PALETTE *******************/
+function buildPalette(){
+  PALETTE.innerHTML='';
+  // +x and –x
+  const px=makeTokenEl(createTok('x',{coef:1}));  px.id='proto-x';     PALETTE.appendChild(px);
+  const nx=makeTokenEl(createTok('x',{coef:-1})); nx.id='proto-xneg';  PALETTE.appendChild(nx);
+  // numbers (no zero)
+  for(let v=-9;v<=9;v++){
+    if(v===0) continue;
+    const e=makeTokenEl(createTok('num',{val:v})); e.id=`proto-${v}`; PALETTE.appendChild(e);
+  }
+  PALETTE.appendChild(makeTokenEl(createTok('custom',{val:null}))).id='proto-custom';
+}
+
+/******************** RENDER HELPERS *****************/
+function rebuildPan(side){
+  const container=side==='left'?LEFT_PAN:RIGHT_PAN;
+  container.innerHTML='';
+  state[side].forEach((tok)=>{
+    const el=makeTokenEl(tok);
+    attachMergeHandlers(el, side);
+    container.appendChild(el);
+  });
+}
+
+/******************** MERGE HANDLERS *****************/
+let dragData=null;
+
+function scheduleZeroRemoval(side, zeroId, ms=5000){
+  setTimeout(()=>{
+    const arr=state[side];
+    const idx=arr.findIndex(t=>t && t.id===zeroId && t.kind==='num' && t.val===0);
+    if(idx>=0){
+      arr.splice(idx,1);
+      rebuildPan(side);
+      tilt();
+    }
+  }, ms);
+}
+
+function attachMergeHandlers(el, side){
+  el.addEventListener('dragover', (e)=>{
+    if(!dragData) return;
+    const samePan = dragData.src===side || dragData.src==='palette';
+    if(!samePan) return; // combine only within same pan (or from palette)
+    const targetIdx=[...el.parentElement.children].indexOf(el);
+    const targetTok=state[side][targetIdx];
+    const srcTok=dragData.tok;
+    const combineNumbers = isNumeric(targetTok) && isNumeric(srcTok);
+    const combineX = isX(targetTok) && isX(srcTok);
+    if(combineNumbers || combineX){
+      e.preventDefault(); el.classList.add('merge-target');
+    }
+  });
+  el.addEventListener('dragleave', ()=>el.classList.remove('merge-target'));
+  el.addEventListener('drop', (e)=>{
+    e.preventDefault(); e.stopPropagation(); el.classList.remove('merge-target');
+    if(!dragData) return;
+    const samePan = dragData.src===side || dragData.src==='palette';
+    if(!samePan) { dragData=null; return; }
+
+    const targetIdx=[...el.parentElement.children].indexOf(el);
+    const targetTok=state[side][targetIdx];
+    const srcTok=dragData.tok;
+
+    const doNumbers = isNumeric(targetTok) && isNumeric(srcTok);
+    const doX = isX(targetTok) && isX(srcTok);
+
+    if(!(doNumbers || doX)){ dragData=null; return; }
+
+    if(doNumbers){
+      const newVal=(targetTok.val??0)+(srcTok.val??0);
+      if(newVal===0){
+        const zeroTok=createTok('num',{val:0, ephemeral:true});
+        state[side][targetIdx]=zeroTok;
+        scheduleZeroRemoval(side, zeroTok.id, 5000);
+      }else{
+        state[side][targetIdx]=createTok('num',{val:newVal});
+      }
+    }else if(doX){
+      const newC=(targetTok.coef||0)+(srcTok.coef||0);
+      if(newC===0){
+        const zeroTok=createTok('num',{val:0, ephemeral:true}); // show a 0 tile
+        state[side][targetIdx]=zeroTok;
+        scheduleZeroRemoval(side, zeroTok.id, 5000);
+      }else{
+        state[side][targetIdx]=createTok('x',{coef:newC});
+      }
+    }
+
+    if(dragData.src==='left' || dragData.src==='right'){
+      const fromArr=state[dragData.src];
+      if(dragData.idx!==undefined) fromArr.splice(dragData.idx,1);
+    }
+    dragData=null;
+    rebuildPan(side);
+    tilt();
+  });
+}
+
+/******************** DRAG-AND-DROP ******************/
+function dstart(e){
+  const t=e.target;if(!t.classList.contains('shape'))return;
+  if(t.id.startsWith('proto')){
+    const k=t.id.replace('proto-','');
+    let tok;
+    if(k==='x') tok=createTok('x',{coef:1});
+    else if(k==='xneg') tok=createTok('x',{coef:-1});
+    else if(k==='custom') tok=createTok('custom',{val:null});
+    else tok=createTok('num',{val:+k});
+    dragData={src:'palette', tok};
+  }else{
+    const side=t.parentElement===LEFT_PAN?'left':'right';
+    const idx=[...t.parentElement.children].indexOf(t);
+    dragData={src:side,idx, tok:state[side][idx]};
+  }
+  e.dataTransfer.setData('text/plain','1');
+}
+function dold(e){e.preventDefault();}
+function ddrop(e,side){
+  e.preventDefault(); if(!dragData)return;
+  if(dragData.src==='palette'){
+    state[side].push(dragData.tok);
+    rebuildPan(side);
+  }else if(dragData.src!==side){
+    const [tok]=state[dragData.src].splice(dragData.idx,1);
+    state[side].push(tok);
+    rebuildPan('left'); rebuildPan('right');
+  }else{
+    // same side drop on empty area -> do nothing (keeps order)
+  }
+  dragData=null; tilt(); // symmetric update on add/move
+}
+function dropOnPalette(e){
+  e.preventDefault(); if(!dragData) return;
+  if(dragData.src==='left'||dragData.src==='right'){
+    state[dragData.src].splice(dragData.idx,1);
+    rebuildPan(dragData.src);
+    tilt(); // symmetric update on removal
+  }
+  dragData=null;
+}
+function initDnD(){
+  document.addEventListener('dragstart',dstart);
+  [LEFT_PAN,RIGHT_PAN,PALETTE].forEach(z=>z.addEventListener('dragover',dold));
+  LEFT_PAN .addEventListener('drop',e=>ddrop(e,'left'));
+  RIGHT_PAN.addEventListener('drop',e=>ddrop(e,'right'));
+  PALETTE  .addEventListener('drop',dropOnPalette);
+}
+
+/******************** BALANCE / TILT ****************/
+/* ---------- EDIT HERE: TILT SETTINGS ---------- */
+const HARD_LIMIT_DEG=70;  // Maximum absolute tilt the beam can reach (degrees)
+const SENSITIVITY_DEG=10; // How many degrees of tilt per 1.0 "diff" unit
+/* ---------------------------------------------- */
+
+function diff(){
+  return state.left.reduce((s,t)=>s+tokenWeight(t),0)-
+         state.right.reduce((s,t)=>s+tokenWeight(t),0);
+}
+/* Clamp angle so the lower pan never drops below the wrapper bottom */
+function maxAllowedAngleDeg(){
+  const barStyles=getComputedStyle(BAR);
+  const barBottom=parseFloat(barStyles.bottom)||0;
+  const barH=BAR.offsetHeight||parseFloat(barStyles.height)||12;
+  const hCenter = barBottom + barH/2;
+
+  const A = BAR.clientWidth/2; // half beam length
+  const panTop = Math.abs(parseFloat(getComputedStyle(LEFT_PAN).top)) || 70;
+  const panH   = parseFloat(getComputedStyle(LEFT_PAN).height) || 130;
+  const B = -panTop + panH; // vertical from beam center to pan bottom
+
+  const R = Math.hypot(A,B);
+  const phi = Math.atan2(B,A);
+  const safe = Math.max(0, hCenter - (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-margin'))||16));
+  const s = Math.min(1, safe / (R||1));
+  let theta = Math.asin(s) - phi; // radians
+  if(!isFinite(theta) || theta<=0) theta=0;
+  return Math.max(0, Math.min(HARD_LIMIT_DEG, theta * (180/Math.PI)));
+}
+function tilt(){
+  const d=diff()-baselineDiff;
+  const desired=-(d)*SENSITIVITY_DEG;
+  const cap=maxAllowedAngleDeg();
+  const angle=Math.max(-cap, Math.min(cap, desired));
+  BAR.classList.toggle('balanced', Math.abs(d) < 0.001);
+  BAR.style.transform=`rotate(${angle}deg)`;  // centered (no translate)
+}
+function calibrate(){
+  baselineDiff=diff(); tilt();
+  MSG.textContent='Calibrated.'; setTimeout(()=>{ if(MSG.textContent==='Calibrated.') MSG.textContent=''; }, 900);
+}
+
+/**************** EQ-STRING HELPERS *****************/
+const MINUS='−';
+const coef=(n,f)=>f?(n===1?'x':n===-1?`${MINUS}x`:n>0?`${n}x`:`${MINUS} ${-n}x`)
+                   :(n===1?'+ x':n===-1?`${MINUS} x`:n>0?`+ ${n}x`:`${MINUS} ${-n}x`);
+const cst=n=>n>=0?`+ ${n}`:`${MINUS} ${-n}`;
+const cOnly=n=>n>=0?`${n}`:`${MINUS} ${-n}`;
+
+/******************** QUESTION GEN (magnitudes 1–10, integer answers, no zeros) ******************/
+const recentAnswers=[];
+function pickAnswer(){
+  // Prefer |x| 2–8 to avoid too many 1s, keep variety; sometimes allow 1
+  let n;
+  for(let tries=0; tries<80; tries++){
+    const preferBig = Math.random()<0.75;
+    const pool = preferBig ? [2,3,4,5,6,7,8] : [1,2,3,4,5,6,7,8];
+    const abs = pool[(Math.random()*pool.length)|0];
+    n = (Math.random()<0.5?-1:1)*abs;
+    if(!recentAnswers.includes(n)) break;
+  }
+  recentAnswers.push(n); if(recentAnswers.length>6) recentAnswers.shift();
+  return n;
+}
+function rSigned1to10(){ const m=1+((Math.random()*10)|0); return Math.random()<0.5?m:-m; }
+
+function newQuestion(){
+  const rhsX=Math.random()<0.5;
+  let x=pickAnswer();
+  let a,b,c,d, ok=false, guard=0;
+
+  if(rhsX){
+    // ax + b = cx + d; choose a,c,d in ±[1..10]; compute b; require |b| 1..10
+    while(!ok && guard++<1000){
+      a=rSigned1to10();
+      c=rSigned1to10();
+      if(a===c) continue;               // avoid trivial delta=0
+      d=rSigned1to10();
+      b=d - (a - c)*x;                  // derived so solution is x
+      if(b!==0 && Math.abs(b)<=10){ ok=true; }
+    }
+    if(!ok){ a=3; c=-2; d=5; b=d-(a-c)*x; if(b===0 || Math.abs(b)>10) b = (b>0?10:-10); }
+    currentQuestion={text:`${coef(a,true)} ${cst(b)} = ${coef(c,true)} ${cst(d)}`,ans:x};
+  }else{
+    // ax + b = d; choose a,d in ±[1..10]; compute b; require |b| 1..10
+    while(!ok && guard++<1000){
+      a=rSigned1to10();
+      d=rSigned1to10();
+      b=d - a*x;
+      if(b!==0 && Math.abs(b)<=10){ ok=true; }
+    }
+    if(!ok){ a=4; d=7; b=d-a*x; if(b===0 || Math.abs(b)>10) b=(b>0?10:-10); }
+    currentQuestion={text:`${coef(a,true)} ${cst(b)} = ${cOnly(d)}`,ans:x};
+  }
+
+  QUESTION.textContent=currentQuestion.text;
+  MSG.textContent='';
+  resetPans(false);
+  questionLocked=false;
+  ANSWER.disabled=false;
+  document.getElementById('checkBtn').disabled=false;
+}
+
+/**************** SOLVE / CHECK *********************/
+function coeffs(){
+  let lX=0,rX=0,lC=0,rC=0;
+  state.left .forEach(t=>{
+    if(t.kind==='x') lX += (t.coef||0);
+    else if(t.kind==='num' || t.kind==='custom') lC += t.val??0;
+  });
+  state.right.forEach(t=>{
+    if(t.kind==='x') rX += (t.coef||0);
+    else if(t.kind==='num' || t.kind==='custom') rC += t.val??0;
+  });
+  return[lX,rX,lC,rC];
+}
+function calcAns(){
+  const[lX,rX,lC,rC]=coeffs(),A=lX-rX,B=rC-lC;
+  return A===0?(B===0?null:NaN):B/A;
+}
+function showAns(){
+  const a=currentQuestion?currentQuestion.ans:calcAns();
+  MSG.textContent=a===null?'Any x works':Number.isNaN(a)?'No solution':`x = ${a}`;
+
+  // Lock the question: no more answering/scoring for this one
+  questionLocked=true;
+  ANSWER.disabled=true;
+  document.getElementById('checkBtn').disabled=true;
+}
+function startConfetti(ms=5000){
+  const existing=document.querySelector('.confetti');
+  if(existing) existing.remove();
+
+  const cont=document.createElement('div'); cont.className='confetti'; document.body.appendChild(cont);
+  const colors=['#FFD400','#22c55e','#3b82f6','#ef4444','#a855f7','#14b8a6','#ff6b6b','#f97316'];
+  const count=320;
+  for(let i=0;i<count;i++){
+    const p=document.createElement('div'); p.className='piece';
+    const size=10+Math.random()*12;
+    p.style.width=size+'px'; p.style.height=(size*1.2)+'px';
+    p.style.left=(Math.random()*100)+'vw';
+    p.style.top=(-10-Math.random()*20)+'vh';
+    p.style.background=colors[(Math.random()*colors.length)|0];
+    const fall=4200+Math.random()*3200;
+    const spin=600+Math.random()*900;
+    p.style.animationDuration=`${fall}ms, ${spin}ms`;
+    p.style.animationDelay=`${Math.random()*250}ms, 0ms`;
+    cont.appendChild(p);
+  }
+  setTimeout(()=>cont.remove(), ms+800);
+}
+function flashWrong(){
+  balanceWrap.classList.add('shake'); balanceWrap.classList.add('wrong-flash');
+  ANSWER.classList.add('wrong-flash'); MSG.classList.add('shake');
+  setTimeout(()=>{ balanceWrap.classList.remove('shake','wrong-flash');
+                   ANSWER.classList.remove('wrong-flash'); MSG.classList.remove('shake'); }, 650);
+}
+function checkAns(){
+  if(questionLocked){ MSG.textContent='Answer was revealed — no scoring on this one. Click Next Question.'; return; }
+  const g=parseFloat(ANSWER.value); if(Number.isNaN(g)){MSG.textContent='Enter a number';return;}
+  const a=currentQuestion?currentQuestion.ans:calcAns();
+  if(a===null||Number.isNaN(a)){
+    MSG.textContent='No single answer';
+    flashWrong();
+    return;
+  }
+  if(Math.abs(g-a)<1e-9){
+    MSG.textContent='✔️ Correct';
+    game.score+=1; renderHUD();
+    startConfetti(5000);   // <- celebration
+    if(game.mode==='target' && game.score>=game.targetCount){
+      MSG.textContent=`🎯 Goal reached! Score ${game.score}/${game.targetCount}`;
+      startConfetti(3500);
+    }
+  }else{
+    MSG.textContent='❌ Try again';
+    flashWrong();
+  }
+}
+
+/**************** RESET *****************************/
+function resetPans(clearMsg=true){
+  state.left.length=state.right.length=0;
+  rebuildPan('left'); rebuildPan('right');
+  baselineDiff=0; tilt(); ANSWER.value=''; if(clearMsg) MSG.textContent='';
+}
+
+/**************** INIT ******************************/
+const LEFT_PAN=document.getElementById('leftPan');
+const RIGHT_PAN=document.getElementById('rightPan');
+const BAR=document.getElementById('bar');
+const QUESTION=document.getElementById('question');
+const MSG=document.getElementById('msg');
+const ANSWER=document.getElementById('answerInput');
+const PALETTE=document.getElementById('palette');
+const balanceWrap=document.getElementById('balanceWrap');
+
+buildPalette();
+initDnD();
+newQuestion();
+
+document.getElementById('nextBtn').addEventListener('click',newQuestion);
+document.getElementById('calBtn').addEventListener('click',calibrate);
+document.getElementById('solveBtn').addEventListener('click',showAns);
+document.getElementById('checkBtn').addEventListener('click',checkAns);
+document.getElementById('resetBtn').addEventListener('click',()=>resetPans());
+
+/* Recompute tilt cap on resize */
+addEventListener('resize', ()=>tilt());
+
+/**************** START MODAL LOGIC ******************/
+const startModal=document.getElementById('startModal');
+const modeRadios=[...document.querySelectorAll('input[name="mode"]')];
+const timerRow=document.getElementById('timerRow');
+const targetRow=document.getElementById('targetRow');
+modeRadios.forEach(r=>r.addEventListener('change',()=>{
+  if(r.checked){
+    if(r.value==='timer'){ timerRow.style.display=''; targetRow.style.display='none'; }
+    else { timerRow.style.display='none'; targetRow.style.display=''; }
+  }
+}));
+document.getElementById('startBtn').addEventListener('click',()=>{
+  const name=document.getElementById('playerName').value.trim();
+  game.name = name || 'Player';
+  const mode=document.querySelector('input[name="mode"]:checked').value;
+  game.mode=mode;
+  if(mode==='timer'){
+    const dur=parseInt(document.querySelector('input[name="duration"]:checked').value,10);
+    game.durationMin=dur; game.started=true; renderHUD(); startTimer();
+  }else{
+    const t=parseInt(document.getElementById('targetCount').value,10);
+    game.targetCount=isNaN(t)||t<1?10:t; game.started=true; renderHUD();
+  }
+  startModal.style.display='none';
+  renderHUD();
+});
+</script>
+</body>
+</html>
